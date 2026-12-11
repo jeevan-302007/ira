@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import Razorpay from "razorpay";
+import { auth } from "@/auth";
 import { generateOrderNumber, calculateProductPrice } from "@/lib/utils";
 import { FREE_SHIPPING_THRESHOLD, STANDARD_SHIPPING_CHARGE } from "@/lib/constants";
 
@@ -37,6 +38,14 @@ function getRazorpayClient(): Razorpay | null {
 
 export async function POST(req: Request) {
   try {
+    const session = await auth();
+    if (!session?.user?.id) {
+      return NextResponse.json(
+        { success: false, error: "Please sign in to place an order." },
+        { status: 401 }
+      );
+    }
+
     const body = await req.json();
     const { items, address, paymentMethod } = body as {
       items: CheckoutItemPayload[];
