@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { signOut, useSession } from 'next-auth/react';
 import { cn } from '@/lib/utils';
 
 import { useCart } from '@/context/CartContext';
@@ -21,6 +22,9 @@ export interface HeaderProps {
 
 export function Header({ cartItemCount: propCount, className }: HeaderProps = {}) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const { status } = useSession();
   const hasMounted = useHasMounted();
   
   let cartItemCount = propCount ?? 0;
@@ -34,18 +38,29 @@ export function Header({ cartItemCount: propCount, className }: HeaderProps = {}
   }
 
   const displayCartCount = hasMounted ? cartItemCount : 0;
+  const isSignedIn = status === 'authenticated';
 
   // Close mobile menu on Escape key press
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && isMobileMenuOpen) {
+      if (event.key === 'Escape') {
         setIsMobileMenuOpen(false);
+        setIsAccountMenuOpen(false);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMobileMenuOpen]);
+
+  const handleSignOut = async () => {
+    setIsSigningOut(true);
+    try {
+      await signOut({ callbackUrl: '/' });
+    } finally {
+      setIsSigningOut(false);
+    }
+  };
 
   // Lock body scroll when mobile menu is open
   useEffect(() => {
@@ -138,15 +153,58 @@ export function Header({ cartItemCount: propCount, className }: HeaderProps = {}
               </Link>
 
               {/* Account */}
-              <Link
-                href="/account"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center text-text-secondary hover:text-maroon focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon rounded-md transition-colors"
-                aria-label="My account"
-              >
-                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                </svg>
-              </Link>
+              <div className="relative">
+                {isSignedIn ? (
+                  <button
+                    type="button"
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center text-text-secondary hover:text-maroon focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon rounded-md transition-colors"
+                    onClick={() => setIsAccountMenuOpen((open) => !open)}
+                    aria-label="Open account menu"
+                    aria-expanded={isAccountMenuOpen}
+                    aria-haspopup="menu"
+                  >
+                    <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                    </svg>
+                  </button>
+                ) : (
+                  <Link
+                    href="/account"
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center text-text-secondary hover:text-maroon focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon rounded-md transition-colors"
+                    aria-label="Sign in or create an account"
+                  >
+                    <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                    </svg>
+                  </Link>
+                )}
+
+                {isAccountMenuOpen && (
+                  <div
+                    className="absolute right-0 top-full mt-2 w-44 rounded-lg border border-border-light bg-white p-1 shadow-lg"
+                    role="menu"
+                    aria-label="Account menu"
+                  >
+                    <Link
+                      href="/account"
+                      className="flex min-h-[44px] items-center rounded-md px-3 text-sm font-medium text-text hover:bg-ivory-warm hover:text-maroon"
+                      onClick={() => setIsAccountMenuOpen(false)}
+                      role="menuitem"
+                    >
+                      My Account
+                    </Link>
+                    <button
+                      type="button"
+                      className="flex min-h-[44px] w-full items-center rounded-md px-3 text-left text-sm font-medium text-text hover:bg-ivory-warm hover:text-maroon disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={handleSignOut}
+                      disabled={isSigningOut}
+                      role="menuitem"
+                    >
+                      {isSigningOut ? 'Signing out…' : 'Sign out'}
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {/* Cart */}
               <Link
@@ -248,6 +306,19 @@ export function Header({ cartItemCount: propCount, className }: HeaderProps = {}
                   </svg>
                   <span>My Account</span>
                 </Link>
+                {isSignedIn && (
+                  <button
+                    type="button"
+                    className="w-full px-3 py-3 text-left text-sm font-sans font-medium text-text-secondary hover:text-maroon hover:bg-ivory-warm rounded-md transition-colors min-h-[44px] flex items-center gap-3 disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={handleSignOut}
+                    disabled={isSigningOut}
+                  >
+                    <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M10 17l5-5-5-5M15 12H3M21 19V5a2 2 0 00-2-2h-6" />
+                    </svg>
+                    <span>{isSigningOut ? 'Signing out…' : 'Sign out'}</span>
+                  </button>
+                )}
                 <Link
                   href="/cart"
                   className="px-3 py-3 text-sm font-sans font-medium text-text-secondary hover:text-maroon hover:bg-ivory-warm rounded-md transition-colors min-h-[44px] flex items-center justify-between"

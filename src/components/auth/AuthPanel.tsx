@@ -233,7 +233,7 @@ export function AuthPanel({
   const handleSignOut = async () => {
     setIsSigningOut(true);
     try {
-      await signOut({ callbackUrl: "/account" });
+      await signOut({ callbackUrl: "/" });
     } finally {
       setIsSigningOut(false);
     }

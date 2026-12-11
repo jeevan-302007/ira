@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SessionProvider } from "next-auth/react";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/Toast";
 import { CartProvider } from "@/context/CartContext";
@@ -46,17 +47,19 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-full flex flex-col bg-ivory text-text antialiased font-sans">
-        <ToastProvider>
-          <CartProvider>
-            <Header />
-            <main id="main-content" className="flex-1 flex flex-col">
-              {children}
-            </main>
-            <Footer />
-            <CookieConsent />
-            <Analytics />
-          </CartProvider>
-        </ToastProvider>
+        <SessionProvider>
+          <ToastProvider>
+            <CartProvider>
+              <Header />
+              <main id="main-content" className="flex-1 flex flex-col">
+                {children}
+              </main>
+              <Footer />
+              <CookieConsent />
+              <Analytics />
+            </CartProvider>
+          </ToastProvider>
+        </SessionProvider>
       </body>
     </html>
   );
