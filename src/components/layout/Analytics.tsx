@@ -1,10 +1,11 @@
 "use client";
 
 import Script from "next/script";
+import { getSiteUrl } from "@/lib/env";
 
 export function Analytics() {
   const analyticsId = process.env.NEXT_PUBLIC_ANALYTICS_ID;
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://irsilver.com";
+  const siteUrl = getSiteUrl();
   let domain = "irsilver.com";
 
   try {

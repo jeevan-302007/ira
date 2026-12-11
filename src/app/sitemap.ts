@@ -1,9 +1,10 @@
 import { MetadataRoute } from "next";
 import { MOCK_PRODUCTS } from "@/lib/mockData";
 import { CATEGORIES } from "@/lib/constants";
+import { getSiteUrl } from "@/lib/env";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://irsilver.com";
+  const baseUrl = getSiteUrl();
 
   // Static routes
   const staticRoutes: MetadataRoute.Sitemap = [

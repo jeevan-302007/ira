@@ -6,6 +6,7 @@ import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { CookieConsent } from "@/components/layout/CookieConsent";
 import { Analytics } from "@/components/layout/Analytics";
+import { getSiteUrl } from "@/lib/env";
 
 export const metadata: Metadata = {
   title: {
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
   },
   description:
     "Discover handcrafted, hallmark-certified silver jewellery that blends Hindu tradition with modern minimal elegance. Rings, earrings, bangles, chains & sacred idols.",
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://irsilver.com"),
+  metadataBase: new URL(getSiteUrl()),
   openGraph: {
     type: "website",
     locale: "en_IN",
