@@ -121,10 +121,10 @@ export async function POST(req: Request) {
 
     if (channel === "SMS") {
       const parsedCap = Number.parseInt(
-        process.env.SMS_DAILY_CAP || "500",
+        process.env.SMS_DAILY_CAP || "100",
         10
       );
-      const dailyCap = Number.isFinite(parsedCap) && parsedCap > 0 ? parsedCap : 500;
+      const dailyCap = Number.isFinite(parsedCap) && parsedCap > 0 ? parsedCap : 100;
       const dayKey = new Date().toISOString().slice(0, 10);
       const dailyLimit = await checkRateLimitDb(
         `sms-daily:${dayKey}`,

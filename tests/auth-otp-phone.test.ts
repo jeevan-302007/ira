@@ -12,6 +12,8 @@ import {
   type OtpTokenRecord,
 } from "../src/lib/otp.ts";
 import { maskPhone, maskEmail } from "../src/lib/mask.ts";
+import { verifyTurnstileToken } from "../src/lib/turnstile.ts";
+import { getClientIp } from "../src/lib/client-ip.ts";
 
 process.env.NEXTAUTH_SECRET = "test-secret-for-unit-tests-only-32chars";
 
@@ -169,5 +171,53 @@ describe("maskPhone and maskEmail", () => {
   it("masks phone numbers and emails", () => {
     assert.equal(maskPhone("+919876543210"), "+91******3210");
     assert.equal(maskEmail("ananya@example.com"), "a***@example.com");
+  });
+});
+
+describe("verifyTurnstileToken fail-closed behavior", () => {
+  it("fails closed in production when TURNSTILE_SECRET_KEY is missing, skips in dev", async () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.TURNSTILE_SECRET_KEY;
+    delete process.env.TURNSTILE_SECRET_KEY;
+
+    try {
+      (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+      const prodRes = await verifyTurnstileToken(undefined, "1.2.3.4");
+      assert.equal(prodRes.ok, false);
+
+      (process.env as Record<string, string | undefined>).NODE_ENV = "development";
+      const devRes = await verifyTurnstileToken(undefined, "1.2.3.4");
+      assert.equal(devRes.ok, true);
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevEnv;
+      if (prevSecret !== undefined) process.env.TURNSTILE_SECRET_KEY = prevSecret;
+    }
+  });
+});
+
+describe("getClientIp trusted header precedence", () => {
+  it("prefers x-vercel-forwarded-for and ignores spoofed x-forwarded-for on Vercel", () => {
+    const prevVercel = process.env.VERCEL;
+    process.env.VERCEL = "1";
+    try {
+      const req1 = new Request("https://irsilver.com/api/auth/otp/request", {
+        headers: {
+          "x-forwarded-for": "9.9.9.9",
+          "x-vercel-forwarded-for": "203.0.113.10, 10.0.0.1",
+          "x-real-ip": "203.0.113.11",
+        },
+      });
+      assert.equal(getClientIp(req1), "203.0.113.10");
+
+      const req2 = new Request("https://irsilver.com/api/auth/otp/request", {
+        headers: {
+          "x-forwarded-for": "9.9.9.9",
+        },
+      });
+      assert.equal(getClientIp(req2), "unknown");
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+    }
   });
 });
