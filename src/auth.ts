@@ -1,16 +1,81 @@
 import NextAuth, { type NextAuthConfig } from "next-auth";
 import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
+import { OtpChannel } from "@prisma/client";
 import { z } from "zod";
 import { authConfig } from "@/auth.config";
 import { prisma } from "@/lib/prisma";
-import { verifyOtpHash } from "@/lib/otp";
+import { verifyAndConsumeOtp } from "@/lib/otp";
+import { normalizeIndianPhone } from "@/lib/phone";
 import { checkRateLimit } from "@/lib/rate-limit";
 
-const otpCredentialsSchema = z.object({
+const emailOtpSchema = z.object({
   email: z.string().trim().email(),
   otp: z.string().trim().regex(/^\d{6}$/),
 });
+
+const phoneOtpSchema = z.object({
+  phone: z.string().trim().min(10).max(16),
+  otp: z.string().trim().regex(/^\d{6}$/),
+});
+
+async function authorizeWithOtp(
+  channel: OtpChannel,
+  identifier: string,
+  otp: string
+) {
+  const rate = checkRateLimit(
+    `otp-verify:${channel}:${identifier}`,
+    10,
+    15 * 60 * 1000
+  );
+  if (!rate.allowed) {
+    return null;
+  }
+
+  try {
+    const isValid = await verifyAndConsumeOtp(channel, identifier, otp);
+    if (!isValid) {
+      return null;
+    }
+
+    const customer =
+      channel === "EMAIL"
+        ? await prisma.customer.upsert({
+            where: { email: identifier },
+            update: { emailVerified: new Date() },
+            create: {
+              email: identifier,
+              emailVerified: new Date(),
+              role: "CUSTOMER",
+            },
+          })
+        : await prisma.customer.upsert({
+            where: { phone: identifier },
+            update: { phoneVerified: new Date() },
+            create: {
+              phone: identifier,
+              phoneVerified: new Date(),
+              role: "CUSTOMER",
+            },
+          });
+
+    return {
+      id: customer.id,
+      email: customer.email,
+      name: customer.name,
+      image: customer.image,
+      phone: customer.phone,
+      role: customer.role,
+    };
+  } catch (err) {
+    console.error(
+      "OTP authorize error:",
+      err instanceof Error ? err.message : "Database error"
+    );
+    return null;
+  }
+}
 
 const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim();
 const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
@@ -32,67 +97,28 @@ const providers: NextAuthConfig["providers"] = [
       otp: { label: "Verification Code", type: "text" },
     },
     async authorize(credentials) {
-      const parsed = otpCredentialsSchema.safeParse(credentials);
-      if (!parsed.success) {
-        return null;
-      }
-
-      const email = parsed.data.email.toLowerCase();
-      const otp = parsed.data.otp;
-
-      const rate = checkRateLimit(`otp-verify:${email}`, 10, 15 * 60 * 1000);
-      if (!rate.allowed) {
-        return null;
-      }
-
-      try {
-        const tokenRecord = await prisma.otpToken.findFirst({
-          where: {
-            email,
-            expiresAt: { gt: new Date() },
-          },
-          orderBy: { createdAt: "desc" },
-        });
-
-        if (!tokenRecord || tokenRecord.attempts >= 5) {
-          return null;
-        }
-
-        const isValid = verifyOtpHash(email, otp, tokenRecord.codeHash);
-        if (!isValid) {
-          await prisma.otpToken.update({
-            where: { id: tokenRecord.id },
-            data: { attempts: { increment: 1 } },
-          });
-          return null;
-        }
-
-        await prisma.otpToken.deleteMany({ where: { email } });
-
-        const customer = await prisma.customer.upsert({
-          where: { email },
-          update: { emailVerified: new Date() },
-          create: {
-            email,
-            emailVerified: new Date(),
-            role: "CUSTOMER",
-          },
-        });
-
-        return {
-          id: customer.id,
-          email: customer.email,
-          name: customer.name,
-          image: customer.image,
-          role: customer.role,
-        };
-      } catch (err) {
-        console.error(
-          "OTP authorize error:",
-          err instanceof Error ? err.message : "Database error"
-        );
-        return null;
-      }
+      const parsed = emailOtpSchema.safeParse(credentials);
+      if (!parsed.success) return null;
+      return authorizeWithOtp(
+        "EMAIL",
+        parsed.data.email.toLowerCase(),
+        parsed.data.otp
+      );
+    },
+  }),
+  Credentials({
+    id: "phone-otp",
+    name: "Phone OTP",
+    credentials: {
+      phone: { label: "Mobile Number", type: "tel" },
+      otp: { label: "Verification Code", type: "text" },
+    },
+    async authorize(credentials) {
+      const parsed = phoneOtpSchema.safeParse(credentials);
+      if (!parsed.success) return null;
+      const phone = normalizeIndianPhone(parsed.data.phone);
+      if (!phone) return null;
+      return authorizeWithOtp("SMS", phone, parsed.data.otp);
     },
   }),
 ];
@@ -128,6 +154,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           });
           user.id = customer.id;
           user.role = customer.role;
+          user.phone = customer.phone;
           return true;
         } catch (err) {
           console.error(

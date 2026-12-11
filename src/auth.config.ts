@@ -35,6 +35,7 @@ export const authConfig: NextAuthConfig = {
       if (user) {
         token.id = user.id;
         token.role = user.role ?? "CUSTOMER";
+        token.phone = user.phone ?? null;
       }
       return token;
     },
@@ -47,6 +48,8 @@ export const authConfig: NextAuthConfig = {
         }
         session.user.role =
           token.role === "ADMIN" ? "ADMIN" : "CUSTOMER";
+        session.user.phone =
+          typeof token.phone === "string" ? token.phone : null;
       }
       return session;
     },

@@ -1,13 +1,27 @@
 import { NextResponse } from "next/server";
+import { OtpChannel } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { generateNumericOtp, hashOtp } from "@/lib/otp";
 import { sendOtpEmail } from "@/lib/email";
+import { sendOtpSms } from "@/lib/sms";
+import { normalizeIndianPhone } from "@/lib/phone";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
-const requestOtpSchema = z.object({
-  email: z.string().trim().email("Please enter a valid email address."),
-});
+const requestOtpSchema = z.discriminatedUnion("channel", [
+  z.object({
+    channel: z.literal("email"),
+    identifier: z.string().trim().email("Please enter a valid email address."),
+  }),
+  z.object({
+    channel: z.literal("sms"),
+    identifier: z
+      .string()
+      .trim()
+      .min(10, "Please enter a valid 10-digit Indian mobile number.")
+      .max(16, "Please enter a valid 10-digit Indian mobile number."),
+  }),
+]);
 
 export async function POST(req: Request) {
   try {
@@ -30,14 +44,39 @@ export async function POST(req: Request) {
     const parsed = requestOtpSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: "Please enter a valid email address." },
+        {
+          success: false,
+          error:
+            parsed.error.issues[0]?.message ||
+            "Please enter a valid email or Indian mobile number.",
+        },
         { status: 400 }
       );
     }
 
-    const email = parsed.data.email.toLowerCase();
-    const emailLimit = checkRateLimit(`otp-req-id:${email}`, 3, 15 * 60 * 1000);
-    if (!emailLimit.allowed) {
+    const channel: OtpChannel =
+      parsed.data.channel === "email" ? "EMAIL" : "SMS";
+    const normalizedIdentifier =
+      channel === "EMAIL"
+        ? parsed.data.identifier.toLowerCase()
+        : normalizeIndianPhone(parsed.data.identifier);
+
+    if (!normalizedIdentifier) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Please enter a valid 10-digit Indian mobile number.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const idLimit = checkRateLimit(
+      `otp-req-id:${channel}:${normalizedIdentifier}`,
+      3,
+      15 * 60 * 1000
+    );
+    if (!idLimit.allowed) {
       return NextResponse.json(
         {
           success: false,
@@ -45,33 +84,42 @@ export async function POST(req: Request) {
         },
         {
           status: 429,
-          headers: { "Retry-After": String(emailLimit.retryAfterSeconds) },
+          headers: { "Retry-After": String(idLimit.retryAfterSeconds) },
         }
       );
     }
 
     const otp = generateNumericOtp();
-    const codeHash = hashOtp(email, otp);
+    const codeHash = hashOtp(channel, normalizedIdentifier, otp);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-    await prisma.otpToken.deleteMany({ where: { email } });
+    await prisma.otpToken.deleteMany({
+      where: { identifier: normalizedIdentifier, channel },
+    });
     await prisma.otpToken.create({
       data: {
-        email,
+        identifier: normalizedIdentifier,
+        channel,
         codeHash,
         expiresAt,
       },
     });
 
-    const emailResult = await sendOtpEmail(email, otp);
-    if (!emailResult.ok) {
+    const delivery =
+      channel === "EMAIL"
+        ? await sendOtpEmail(normalizedIdentifier, otp)
+        : await sendOtpSms(normalizedIdentifier, otp);
+
+    if (!delivery.ok) {
+      const notConfigured =
+        delivery.reason === "EMAIL_NOT_CONFIGURED" ||
+        delivery.reason === "SMS_NOT_CONFIGURED";
       return NextResponse.json(
         {
           success: false,
-          error:
-            emailResult.reason === "EMAIL_NOT_CONFIGURED"
-              ? "Email sign-in is temporarily unavailable. Please use Google Sign-In or contact support."
-              : "Unable to send verification code right now. Please try again.",
+          error: notConfigured
+            ? `${channel === "EMAIL" ? "Email" : "SMS"} sign-in is temporarily unavailable. Please use another sign-in method.`
+            : "Unable to send verification code right now. Please try again.",
         },
         { status: 503 }
       );
@@ -80,7 +128,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true,
       message:
-        "If your email is eligible, a 6-digit verification code has been sent.",
+        "If your contact details are eligible, a 6-digit verification code has been sent.",
     });
   } catch (err) {
     console.error(

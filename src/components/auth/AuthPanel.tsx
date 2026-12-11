@@ -12,12 +12,15 @@ interface AuthPanelProps {
     id: string;
     name?: string | null;
     email?: string | null;
+    phone?: string | null;
     role: "CUSTOMER" | "ADMIN";
   } | null;
   googleEnabled: boolean;
   callbackUrl: string;
   initialError?: string;
 }
+
+type OtpChannel = "sms" | "email";
 
 function mapAuthError(code?: string): string {
   if (!code) return "";
@@ -30,7 +33,7 @@ function mapAuthError(code?: string): string {
       return "An account with this email already exists. Please sign in using your original method.";
     case "OAuthSignin":
     case "OAuthCallbackError":
-      return "Google sign-in could not be completed. Please try again or use Email OTP.";
+      return "Google sign-in could not be completed. Please try again or use Mobile/Email OTP.";
     case "AccessDenied":
       return "Sign-in was cancelled or denied.";
     case "ServiceUnavailable":
@@ -47,8 +50,9 @@ export function AuthPanel({
   initialError,
 }: AuthPanelProps) {
   const router = useRouter();
-  const [step, setStep] = useState<"email" | "otp">("email");
-  const [email, setEmail] = useState("");
+  const [channel, setChannel] = useState<OtpChannel>("sms");
+  const [step, setStep] = useState<"identifier" | "otp">("identifier");
+  const [identifier, setIdentifier] = useState("");
   const [otp, setOtp] = useState("");
   const [error, setError] = useState(() => mapAuthError(initialError));
   const [info, setInfo] = useState("");
@@ -57,14 +61,38 @@ export function AuthPanel({
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
+  // Account linking state (when signed in and missing email or phone)
+  const [linkChannel, setLinkChannel] = useState<OtpChannel | null>(null);
+  const [linkStep, setLinkStep] = useState<"identifier" | "otp">("identifier");
+  const [linkIdentifier, setLinkIdentifier] = useState("");
+  const [linkOtp, setLinkOtp] = useState("");
+  const [linkError, setLinkError] = useState("");
+  const [linkInfo, setLinkInfo] = useState("");
+  const [isLinking, setIsLinking] = useState(false);
+
+  const validateIdentifier = (ch: OtpChannel, value: string): string | null => {
+    const trimmed = value.trim();
+    if (ch === "email") {
+      if (!trimmed || !/\S+@\S+\.\S+/.test(trimmed)) {
+        return "Please enter a valid email address.";
+      }
+      return null;
+    }
+    const digits = trimmed.replace(/[\s\-()]/g, "");
+    if (!/^(\+?91|0)?[6-9]\d{9}$/.test(digits)) {
+      return "Please enter a valid 10-digit Indian mobile number.";
+    }
+    return null;
+  };
+
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setInfo("");
 
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !/\S+@\S+\.\S+/.test(trimmedEmail)) {
-      setError("Please enter a valid email address.");
+    const validationError = validateIdentifier(channel, identifier);
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
@@ -73,7 +101,7 @@ export function AuthPanel({
       const res = await fetch("/api/auth/otp/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: trimmedEmail }),
+        body: JSON.stringify({ channel, identifier: identifier.trim() }),
       });
       const data = await res.json().catch(() => null);
 
@@ -84,11 +112,10 @@ export function AuthPanel({
         return;
       }
 
-      setEmail(trimmedEmail);
       setStep("otp");
       setInfo(
         data.message ||
-          "If your email is eligible, a 6-digit verification code has been sent."
+          "If your contact details are eligible, a 6-digit verification code has been sent."
       );
     } catch {
       setError("Network error while sending code. Please try again.");
@@ -104,15 +131,20 @@ export function AuthPanel({
 
     const trimmedOtp = otp.trim();
     if (!/^\d{6}$/.test(trimmedOtp)) {
-      setError("Please enter the 6-digit verification code sent to your email.");
+      setError("Please enter the 6-digit verification code.");
       return;
     }
 
     setIsVerifyingOtp(true);
     try {
-      const result = await signIn("email-otp", {
-        email: email.trim().toLowerCase(),
-        otp: trimmedOtp,
+      const providerId = channel === "email" ? "email-otp" : "phone-otp";
+      const payload =
+        channel === "email"
+          ? { email: identifier.trim().toLowerCase(), otp: trimmedOtp }
+          : { phone: identifier.trim(), otp: trimmedOtp };
+
+      const result = await signIn(providerId, {
+        ...payload,
         redirect: false,
         callbackUrl,
       });
@@ -153,8 +185,87 @@ export function AuthPanel({
     }
   };
 
+  const handleSendLinkOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!linkChannel) return;
+    setLinkError("");
+    setLinkInfo("");
+
+    const validationError = validateIdentifier(linkChannel, linkIdentifier);
+    if (validationError) {
+      setLinkError(validationError);
+      return;
+    }
+
+    setIsLinking(true);
+    try {
+      const res = await fetch("/api/auth/otp/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: linkChannel,
+          identifier: linkIdentifier.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setLinkError(data?.error || "Unable to send verification code.");
+        return;
+      }
+      setLinkStep("otp");
+      setLinkInfo("Verification code sent. Enter it below to link to your account.");
+    } catch {
+      setLinkError("Network error while sending code.");
+    } finally {
+      setIsLinking(false);
+    }
+  };
+
+  const handleVerifyLinkOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!linkChannel) return;
+    setLinkError("");
+    setLinkInfo("");
+
+    const trimmedOtp = linkOtp.trim();
+    if (!/^\d{6}$/.test(trimmedOtp)) {
+      setLinkError("Please enter the 6-digit verification code.");
+      return;
+    }
+
+    setIsLinking(true);
+    try {
+      const res = await fetch("/api/account/link-contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: linkChannel,
+          identifier: linkIdentifier.trim(),
+          otp: trimmedOtp,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setLinkError(data?.error || "Invalid or expired verification code.");
+        return;
+      }
+      setLinkChannel(null);
+      setLinkStep("identifier");
+      setLinkIdentifier("");
+      setLinkOtp("");
+      setLinkInfo(data.message || "Contact linked to your account.");
+      router.refresh();
+    } catch {
+      setLinkError("Unable to link contact right now.");
+    } finally {
+      setIsLinking(false);
+    }
+  };
+
   if (user) {
-    const initial = (user.name || user.email || "I").charAt(0).toUpperCase();
+    const initial = (user.name || user.email || user.phone || "I")
+      .charAt(0)
+      .toUpperCase();
     return (
       <div className="rounded-2xl border border-border-light bg-white p-6 sm:p-10 shadow-xs space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border-light pb-6">
@@ -167,7 +278,7 @@ export function AuthPanel({
                 {user.name ? `Welcome, ${user.name}` : "Welcome to Your Ira Account"}
               </h1>
               <p className="text-xs text-text-muted mt-0.5">
-                {user.email}
+                {[user.email, user.phone].filter(Boolean).join(" • ")}
                 {user.role === "ADMIN" ? " • Admin" : ""}
               </p>
             </div>
@@ -183,6 +294,102 @@ export function AuthPanel({
             Sign Out
           </Button>
         </div>
+
+        {/* Link missing email or mobile so all sign-in methods share one account */}
+        {(!user.phone || !user.email) && (
+          <div className="rounded-xl border border-border-light bg-ivory-warm p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold text-text">
+                  Link your {!user.phone ? "Indian Mobile Number" : "Email Address"}
+                </p>
+                <p className="text-xs text-text-muted">
+                  Keep your Google, Email, and Mobile sign-ins connected to this single account.
+                </p>
+              </div>
+              {!linkChannel && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLinkChannel(!user.phone ? "sms" : "email");
+                    setLinkStep("identifier");
+                    setLinkError("");
+                    setLinkInfo("");
+                  }}
+                >
+                  {!user.phone ? "Add Mobile Number" : "Add Email Address"}
+                </Button>
+              )}
+            </div>
+
+            {linkError && (
+              <p role="alert" className="text-xs text-error">
+                {linkError}
+              </p>
+            )}
+            {linkInfo && (
+              <p role="status" className="text-xs text-success">
+                {linkInfo}
+              </p>
+            )}
+
+            {linkChannel && linkStep === "identifier" && (
+              <form onSubmit={handleSendLinkOtp} className="flex flex-col sm:flex-row gap-2">
+                <Input
+                  type={linkChannel === "email" ? "email" : "tel"}
+                  placeholder={
+                    linkChannel === "email" ? "you@example.com" : "+91 98765 43210"
+                  }
+                  value={linkIdentifier}
+                  onChange={(e) => setLinkIdentifier(e.target.value)}
+                  required
+                />
+                <Button type="submit" size="sm" isLoading={isLinking} disabled={isLinking}>
+                  Send Code
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setLinkChannel(null)}
+                >
+                  Cancel
+                </Button>
+              </form>
+            )}
+
+            {linkChannel && linkStep === "otp" && (
+              <form onSubmit={handleVerifyLinkOtp} className="flex flex-col sm:flex-row gap-2">
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="6-digit OTP"
+                  value={linkOtp}
+                  onChange={(e) =>
+                    setLinkOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  required
+                />
+                <Button type="submit" size="sm" isLoading={isLinking} disabled={isLinking}>
+                  Verify &amp; Link
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLinkStep("identifier");
+                    setLinkOtp("");
+                  }}
+                >
+                  Back
+                </Button>
+              </form>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Link
@@ -233,6 +440,54 @@ export function AuthPanel({
         </p>
       </div>
 
+      {/* Channel Switcher: Mobile OTP vs Email OTP */}
+      <div
+        role="tablist"
+        aria-label="Sign-in method"
+        className="grid grid-cols-2 gap-2 rounded-xl bg-ivory-warm p-1 border border-border-light"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={channel === "sms"}
+          onClick={() => {
+            setChannel("sms");
+            setStep("identifier");
+            setIdentifier("");
+            setOtp("");
+            setError("");
+            setInfo("");
+          }}
+          className={`rounded-lg py-2 text-xs sm:text-sm font-medium transition-colors ${
+            channel === "sms"
+              ? "bg-white text-maroon shadow-xs"
+              : "text-text-secondary hover:text-text"
+          }`}
+        >
+          Mobile Number (OTP)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={channel === "email"}
+          onClick={() => {
+            setChannel("email");
+            setStep("identifier");
+            setIdentifier("");
+            setOtp("");
+            setError("");
+            setInfo("");
+          }}
+          className={`rounded-lg py-2 text-xs sm:text-sm font-medium transition-colors ${
+            channel === "email"
+              ? "bg-white text-maroon shadow-xs"
+              : "text-text-secondary hover:text-text"
+          }`}
+        >
+          Email (OTP)
+        </button>
+      </div>
+
       {error && (
         <div
           role="alert"
@@ -251,17 +506,30 @@ export function AuthPanel({
         </div>
       )}
 
-      {step === "email" ? (
+      {step === "identifier" ? (
         <form onSubmit={handleSendOtp} className="space-y-4">
-          <Input
-            label="Email Address"
-            type="email"
-            autoComplete="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
+          {channel === "sms" ? (
+            <Input
+              label="Indian Mobile Number"
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              placeholder="+91 98765 43210"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              required
+            />
+          ) : (
+            <Input
+              label="Email Address"
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              required
+            />
+          )}
           <Button
             type="submit"
             variant="primary"
@@ -277,12 +545,12 @@ export function AuthPanel({
         <form onSubmit={handleVerifyOtp} className="space-y-4">
           <div className="text-xs text-text-secondary bg-ivory-warm rounded-lg px-3 py-2 border border-border-light flex items-center justify-between">
             <span>
-              Code sent to <strong className="text-text">{email}</strong>
+              Code sent to <strong className="text-text">{identifier}</strong>
             </span>
             <button
               type="button"
               onClick={() => {
-                setStep("email");
+                setStep("identifier");
                 setOtp("");
                 setError("");
                 setInfo("");

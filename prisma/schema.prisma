@@ -65,14 +65,20 @@ enum CertificateType {
   OTHER
 }
 
+enum OtpChannel {
+  EMAIL
+  SMS
+}
+
 // ─── Customer & Authentication Models ───────────────────────────────────
 
 model Customer {
   id             String    @id @default(cuid())
-  email          String    @unique
+  email          String?   @unique
   name           String?
-  phone          String?
+  phone          String?   @unique
   emailVerified  DateTime?
+  phoneVerified  DateTime?
   image          String?
   hashedPassword String?
   role           Role      @default(CUSTOMER)
@@ -358,13 +364,14 @@ model CertificateAsset {
 }
 
 model OtpToken {
-  id        String   @id @default(cuid())
-  email     String
-  codeHash  String
-  expiresAt DateTime
-  attempts  Int      @default(0)
-  createdAt DateTime @default(now())
+  id         String     @id @default(cuid())
+  identifier String
+  channel    OtpChannel
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int        @default(0)
+  createdAt  DateTime   @default(now())
 
-  @@index([email])
+  @@index([identifier, channel])
   @@index([expiresAt])
 }

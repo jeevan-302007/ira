@@ -5,10 +5,12 @@ declare module "next-auth" {
     user: {
       id: string;
       role: "CUSTOMER" | "ADMIN";
+      phone?: string | null;
     } & DefaultSession["user"];
   }
 
   interface User {
     role?: "CUSTOMER" | "ADMIN";
+    phone?: string | null;
   }
 }
