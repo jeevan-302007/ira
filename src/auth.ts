@@ -7,7 +7,7 @@ import { authConfig } from "@/auth.config";
 import { prisma } from "@/lib/prisma";
 import { verifyAndConsumeOtp } from "@/lib/otp";
 import { normalizeIndianPhone } from "@/lib/phone";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimitDb } from "@/lib/rate-limit";
 
 const emailOtpSchema = z.object({
   email: z.string().trim().email(),
@@ -24,10 +24,10 @@ async function authorizeWithOtp(
   identifier: string,
   otp: string
 ) {
-  const rate = checkRateLimit(
+  const rate = await checkRateLimitDb(
     `otp-verify:${channel}:${identifier}`,
     10,
-    15 * 60 * 1000
+    60 * 60 * 1000
   );
   if (!rate.allowed) {
     return null;

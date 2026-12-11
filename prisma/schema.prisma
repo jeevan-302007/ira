@@ -375,3 +375,11 @@ model OtpToken {
   @@index([identifier, channel])
   @@index([expiresAt])
 }
+
+model RateLimitBucket {
+  key         String    @id
+  count       Int       @default(0)
+  windowStart DateTime  @default(now())
+  lastSentAt  DateTime?
+  updatedAt   DateTime  @updatedAt
+}

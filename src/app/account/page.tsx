@@ -48,6 +48,11 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
     }
   }
 
+  const turnstileSiteKey =
+    process.env.TURNSTILE_SITE_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ||
+    "";
+
   return (
     <div className="py-8 sm:py-16 bg-ivory">
       <Container size="md">
@@ -55,6 +60,7 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
         <AuthPanel
           user={user}
           googleEnabled={isGoogleAuthEnabled}
+          turnstileSiteKey={turnstileSiteKey}
           callbackUrl={callbackUrl}
           initialError={params.error}
         />

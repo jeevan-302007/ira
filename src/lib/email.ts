@@ -1,6 +1,9 @@
+import { maskEmail } from "@/lib/mask";
+
 /**
  * Server-only email delivery helper for OTP and transactional messages.
  * Supports Resend HTTP API (RESEND_API_KEY) with timeout protection.
+ * In non-production mode without RESEND_API_KEY, logs the OTP to console with a masked email.
  */
 
 export interface SendEmailResult {
@@ -12,10 +15,14 @@ export async function sendOtpEmail(
   to: string,
   otp: string
 ): Promise<SendEmailResult> {
-  const resendKey = process.env.RESEND_API_KEY;
+  const resendKey = process.env.RESEND_API_KEY?.trim();
   const from = process.env.EMAIL_FROM || "noreply@irsilver.com";
 
   if (!resendKey) {
+    if (process.env.NODE_ENV !== "production") {
+      console.info(`[DEV OTP] EMAIL ${maskEmail(to)} -> ${otp}`);
+      return { ok: true };
+    }
     return { ok: false, reason: "EMAIL_NOT_CONFIGURED" };
   }
 
@@ -33,7 +40,7 @@ export async function sendOtpEmail(
         from,
         to: [to],
         subject: "Your Ira Silver Sign-In Code",
-        text: `Your Ira Silver verification code is ${otp}. It expires in 10 minutes. Do not share this code with anyone.`,
+        text: `Your Ira Silver verification code is ${otp}. It expires in 5 minutes. Do not share this code with anyone.`,
       }),
       signal: controller.signal,
     });

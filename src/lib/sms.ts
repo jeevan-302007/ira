@@ -1,7 +1,9 @@
+import { maskPhone } from "@/lib/mask";
+
 /**
  * Server-only SMS delivery helper for Indian mobile OTPs.
- * Supports Twilio (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER)
- * or MSG91 (MSG91_AUTH_KEY, MSG91_TEMPLATE_ID) with timeout protection.
+ * Supports Twilio or MSG91 with timeout protection.
+ * In non-production mode without SMS keys, logs the OTP to console with a masked phone.
  */
 
 export interface SendSmsResult {
@@ -27,7 +29,7 @@ export async function sendOtpSms(
       const body = new URLSearchParams({
         To: phoneE164,
         From: twilioFrom,
-        Body: `Your Ira Silver verification code is ${otp}. Valid for 10 minutes. Do not share it with anyone.`,
+        Body: `Your Ira Silver verification code is ${otp}. Valid for 5 minutes. Do not share it with anyone.`,
       });
       const auth = Buffer.from(`${twilioSid}:${twilioToken}`).toString("base64");
       const res = await fetch(
@@ -90,6 +92,11 @@ export async function sendOtpSms(
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  if (process.env.NODE_ENV !== "production") {
+    console.info(`[DEV OTP] SMS ${maskPhone(phoneE164)} -> ${otp}`);
+    return { ok: true };
   }
 
   return { ok: false, reason: "SMS_NOT_CONFIGURED" };

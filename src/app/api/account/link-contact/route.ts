@@ -5,7 +5,7 @@ import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { verifyAndConsumeOtp } from "@/lib/otp";
 import { normalizeIndianPhone } from "@/lib/phone";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimitDb, getClientIp } from "@/lib/rate-limit";
 
 const linkContactSchema = z.discriminatedUnion("channel", [
   z.object({
@@ -31,10 +31,10 @@ export async function POST(req: Request) {
     }
 
     const ip = getClientIp(req);
-    const rate = checkRateLimit(
+    const rate = await checkRateLimitDb(
       `link-contact:${session.user.id}:${ip}`,
       10,
-      15 * 60 * 1000
+      60 * 60 * 1000
     );
     if (!rate.allowed) {
       return NextResponse.json(
@@ -67,7 +67,10 @@ export async function POST(req: Request) {
 
     if (!identifier) {
       return NextResponse.json(
-        { success: false, error: "Please enter a valid 10-digit Indian mobile number." },
+        {
+          success: false,
+          error: "Please enter a valid 10-digit Indian (+91) mobile number.",
+        },
         { status: 400 }
       );
     }
@@ -83,13 +86,23 @@ export async function POST(req: Request) {
     const primaryId = session.user.id;
 
     await prisma.$transaction(async (tx) => {
+      const currentUser = await tx.customer.findUnique({
+        where: { id: primaryId },
+        select: { id: true, role: true },
+      });
+
+      if (!currentUser) {
+        throw new Error("NOT_FOUND");
+      }
+
       const existingOwner =
         channel === "EMAIL"
           ? await tx.customer.findUnique({ where: { email: identifier } })
           : await tx.customer.findUnique({ where: { phone: identifier } });
 
       if (existingOwner && existingOwner.id !== primaryId) {
-        if (existingOwner.role === "ADMIN") {
+        // Never merge into or out of an ADMIN account
+        if (currentUser.role === "ADMIN" || existingOwner.role === "ADMIN") {
           throw new Error("ACCOUNT_CONFLICT");
         }
         await tx.order.updateMany({
@@ -139,9 +152,15 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           success: false,
-          error: "This contact is already associated with a protected account.",
+          error: "This contact cannot be merged with an admin account.",
         },
         { status: 409 }
+      );
+    }
+    if (err instanceof Error && err.message === "NOT_FOUND") {
+      return NextResponse.json(
+        { success: false, error: "Account not found." },
+        { status: 404 }
       );
     }
     console.error(

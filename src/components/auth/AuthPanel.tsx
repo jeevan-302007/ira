@@ -1,11 +1,29 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Script from "next/script";
 import { signIn, signOut } from "next-auth/react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        el: HTMLElement,
+        options: {
+          sitekey: string;
+          callback: (token: string) => void;
+          "expired-callback"?: () => void;
+          "error-callback"?: () => void;
+        }
+      ) => string;
+      reset: (widgetId?: string) => void;
+    };
+  }
+}
 
 interface AuthPanelProps {
   user: {
@@ -16,6 +34,7 @@ interface AuthPanelProps {
     role: "CUSTOMER" | "ADMIN";
   } | null;
   googleEnabled: boolean;
+  turnstileSiteKey?: string;
   callbackUrl: string;
   initialError?: string;
 }
@@ -46,6 +65,7 @@ function mapAuthError(code?: string): string {
 export function AuthPanel({
   user,
   googleEnabled,
+  turnstileSiteKey,
   callbackUrl,
   initialError,
 }: AuthPanelProps) {
@@ -54,6 +74,10 @@ export function AuthPanel({
   const [step, setStep] = useState<"identifier" | "otp">("identifier");
   const [identifier, setIdentifier] = useState("");
   const [otp, setOtp] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileLoaded, setTurnstileLoaded] = useState(false);
+  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | undefined>(undefined);
   const [error, setError] = useState(() => mapAuthError(initialError));
   const [info, setInfo] = useState("");
   const [isSendingOtp, setIsSendingOtp] = useState(false);
@@ -69,6 +93,27 @@ export function AuthPanel({
   const [linkError, setLinkError] = useState("");
   const [linkInfo, setLinkInfo] = useState("");
   const [isLinking, setIsLinking] = useState(false);
+
+  useEffect(() => {
+    if (
+      !turnstileSiteKey ||
+      !turnstileLoaded ||
+      !turnstileContainerRef.current ||
+      !window.turnstile ||
+      turnstileWidgetIdRef.current !== undefined
+    ) {
+      return;
+    }
+    turnstileWidgetIdRef.current = window.turnstile.render(
+      turnstileContainerRef.current,
+      {
+        sitekey: turnstileSiteKey,
+        callback: (token) => setTurnstileToken(token),
+        "expired-callback": () => setTurnstileToken(""),
+        "error-callback": () => setTurnstileToken(""),
+      }
+    );
+  }, [turnstileSiteKey, turnstileLoaded]);
 
   const validateIdentifier = (ch: OtpChannel, value: string): string | null => {
     const trimmed = value.trim();
@@ -101,9 +146,18 @@ export function AuthPanel({
       const res = await fetch("/api/auth/otp/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel, identifier: identifier.trim() }),
+        body: JSON.stringify({
+          channel,
+          identifier: identifier.trim(),
+          turnstileToken: turnstileToken || undefined,
+        }),
       });
       const data = await res.json().catch(() => null);
+
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        window.turnstile.reset(turnstileWidgetIdRef.current);
+        setTurnstileToken("");
+      }
 
       if (!res.ok || !data?.success) {
         setError(
@@ -540,6 +594,16 @@ export function AuthPanel({
           >
             Send 6-Digit Verification Code
           </Button>
+          {turnstileSiteKey && (
+            <>
+              <Script
+                src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+                strategy="afterInteractive"
+                onLoad={() => setTurnstileLoaded(true)}
+              />
+              <div ref={turnstileContainerRef} className="flex justify-center pt-1" />
+            </>
+          )}
         </form>
       ) : (
         <form onSubmit={handleVerifyOtp} className="space-y-4">
